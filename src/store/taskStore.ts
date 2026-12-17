@@ -12,6 +12,7 @@ import {
 } from "../models/task.js";
 import { type Clock, isOverdue, parseDateOnly, parseDueDate, reminderTime, systemClock, toIso } from "../utils/dates.js";
 import { generateId, resolveIdPrefix } from "../utils/id.js";
+import { nextOccurrence } from "../utils/recurrence.js";
 import { type SortKey, sortTasks } from "../utils/sort.js";
 
 interface StoreFile {
@@ -82,6 +83,10 @@ export class TaskStore {
       if (task.dueDate === undefined) throw new Error("A reminder requires a due date");
       task.remindBeforeMinutes = normalizeRemindBefore(input.remindBeforeMinutes);
     }
+    if (input.recurrence !== undefined) {
+      if (task.dueDate === undefined) throw new Error("A recurring task requires a due date");
+      task.recurrence = input.recurrence;
+    }
     data.tasks.push(task);
     await this.save(data);
     return task;
@@ -104,6 +109,37 @@ export class TaskStore {
     task.updatedAt = toIso(this.clock());
     await this.save(data);
     return task;
+  }
+
+  /**
+   * Marks a task done. If the task is recurring, the next occurrence is created and
+   * returned as well.
+   */
+  async complete(idOrPrefix: string): Promise<{ task: Task; next?: Task }> {
+    const data = await this.load();
+    const task = this.find(data.tasks, idOrPrefix);
+    const now = toIso(this.clock());
+    task.status = "done";
+    task.updatedAt = now;
+    task.completedAt = now;
+
+    let next: Task | undefined;
+    if (task.recurrence !== undefined && task.dueDate !== undefined) {
+      next = {
+        ...task,
+        id: this.uniqueId(data.tasks),
+        status: "open",
+        dueDate: nextOccurrence(task.dueDate, task.recurrence),
+        recurrenceParentId: task.recurrenceParentId ?? task.id,
+        createdAt: now,
+        updatedAt: now,
+      };
+      delete next.completedAt;
+      data.tasks.push(next);
+    }
+
+    await this.save(data);
+    return { task, next };
   }
 
   async setStatus(idOrPrefix: string, status: TaskStatus): Promise<Task> {

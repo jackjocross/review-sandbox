@@ -1,20 +1,13 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
 import {
   type NewTaskInput,
   type Task,
   type TaskStatus,
   isTaskStatus,
-  normalizeTags,
-  normalizeTitle,
 } from "../models/task.js";
+import { sanitizeTags, sanitizeTitle } from "../models/validation.js";
 import { type Clock, systemClock, toIso } from "../utils/dates.js";
-import { generateId, resolveIdPrefix } from "../utils/id.js";
-
-interface StoreFile {
-  version: 1;
-  tasks: Task[];
-}
+import { generateId, matchIdPrefix } from "../utils/ids.js";
+import { type StoreFile, loadTaskFile, writeTaskFile } from "./jsonFile.js";
 
 export interface ListFilter {
   status?: TaskStatus;
@@ -54,9 +47,9 @@ export class TaskStore {
     const now = toIso(this.clock());
     const task: Task = {
       id: this.uniqueId(data.tasks),
-      title: normalizeTitle(input.title),
+      title: sanitizeTitle(input.title),
       status: "open",
-      tags: normalizeTags(input.tags),
+      tags: sanitizeTags(input.tags),
       createdAt: now,
       updatedAt: now,
     };
@@ -68,8 +61,8 @@ export class TaskStore {
   async update(idOrPrefix: string, changes: Partial<Pick<Task, "title" | "tags">>): Promise<Task> {
     const data = await this.load();
     const task = this.find(data.tasks, idOrPrefix);
-    if (changes.title !== undefined) task.title = normalizeTitle(changes.title);
-    if (changes.tags !== undefined) task.tags = normalizeTags(changes.tags);
+    if (changes.title !== undefined) task.title = sanitizeTitle(changes.title);
+    if (changes.tags !== undefined) task.tags = sanitizeTags(changes.tags);
     task.updatedAt = toIso(this.clock());
     await this.save(data);
     return task;
@@ -102,7 +95,7 @@ export class TaskStore {
   private find(tasks: Task[], idOrPrefix: string): Task {
     let id: string;
     try {
-      id = resolveIdPrefix(tasks.map((t) => t.id), idOrPrefix);
+      id = matchIdPrefix(tasks.map((t) => t.id), idOrPrefix);
     } catch (err) {
       if (err instanceof Error && err.message.startsWith("No task matches")) {
         throw new TaskNotFoundError(idOrPrefix);
@@ -122,26 +115,10 @@ export class TaskStore {
   }
 
   private async load(): Promise<StoreFile> {
-    let raw: string;
-    try {
-      raw = await readFile(this.filePath, "utf8");
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-        return { version: 1, tasks: [] };
-      }
-      throw err;
-    }
-    const parsed = JSON.parse(raw) as StoreFile;
-    if (parsed.version !== 1 || !Array.isArray(parsed.tasks)) {
-      throw new Error(`Unsupported task file format in ${this.filePath}`);
-    }
-    return parsed;
+    return loadTaskFile(this.filePath);
   }
 
   private async save(data: StoreFile): Promise<void> {
-    await mkdir(dirname(this.filePath), { recursive: true });
-    const tmp = `${this.filePath}.${process.pid}.tmp`;
-    await writeFile(tmp, JSON.stringify(data, null, 2) + "\n", "utf8");
-    await rename(tmp, this.filePath);
+    await writeTaskFile(this.filePath, data);
   }
 }

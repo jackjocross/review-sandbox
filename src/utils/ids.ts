@@ -12,8 +12,8 @@ export function generateId(length = 8): string {
   return out;
 }
 
-/** Finds the single id that starts with the given prefix, or throws if none or several match. */
-export function resolveIdPrefix(ids: string[], prefix: string): string {
+/** Finds the single id that starts with the given prefix (idOrPrefix), or throws if none or several match. */
+export function matchIdPrefix(ids: string[], prefix: string): string {
   if (prefix.length === 0) {
     throw new Error("Id prefix cannot be empty");
   }

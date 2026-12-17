@@ -2,14 +2,17 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
   type NewTaskInput,
+  type Priority,
   type Task,
   type TaskStatus,
   isTaskStatus,
+  normalizeRemindBefore,
   normalizeTags,
   normalizeTitle,
 } from "../models/task.js";
-import { type Clock, systemClock, toIso } from "../utils/dates.js";
+import { type Clock, isOverdue, parseDateOnly, parseDueDate, reminderTime, systemClock, toIso } from "../utils/dates.js";
 import { generateId, resolveIdPrefix } from "../utils/id.js";
+import { type SortKey, sortTasks } from "../utils/sort.js";
 
 interface StoreFile {
   version: 1;
@@ -19,7 +22,16 @@ interface StoreFile {
 export interface ListFilter {
   status?: TaskStatus;
   tag?: string;
+  priority?: Priority;
   includeDone?: boolean;
+  /** Only tasks with a due date before today. */
+  overdue?: boolean;
+  sort?: SortKey;
+}
+
+export interface DueReminder {
+  task: Task;
+  remindAt: Date;
 }
 
 export class TaskNotFoundError extends Error {
@@ -37,11 +49,15 @@ export class TaskStore {
 
   async list(filter: ListFilter = {}): Promise<Task[]> {
     const { tasks } = await this.load();
-    return tasks
+    const now = this.clock();
+    const filtered = tasks
+      .map(withDefaults)
       .filter((t) => (filter.status ? t.status === filter.status : true))
       .filter((t) => (filter.tag ? t.tags.includes(filter.tag.toLowerCase()) : true))
+      .filter((t) => (filter.priority ? t.priority === filter.priority : true))
       .filter((t) => (filter.includeDone || filter.status ? true : t.status !== "done"))
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      .filter((t) => (filter.overdue ? t.dueDate !== undefined && isOverdue(t.dueDate, now) : true));
+    return sortTasks(filtered, filter.sort ?? "created");
   }
 
   async get(idOrPrefix: string): Promise<Task> {
@@ -57,19 +73,34 @@ export class TaskStore {
       title: normalizeTitle(input.title),
       status: "open",
       tags: normalizeTags(input.tags),
+      priority: input.priority ?? "normal",
       createdAt: now,
       updatedAt: now,
     };
+    if (input.dueDate !== undefined) task.dueDate = parseDueDate(input.dueDate, this.clock());
+    if (input.remindBeforeMinutes !== undefined) {
+      if (task.dueDate === undefined) throw new Error("A reminder requires a due date");
+      task.remindBeforeMinutes = normalizeRemindBefore(input.remindBeforeMinutes);
+    }
     data.tasks.push(task);
     await this.save(data);
     return task;
   }
 
-  async update(idOrPrefix: string, changes: Partial<Pick<Task, "title" | "tags">>): Promise<Task> {
+  async update(
+    idOrPrefix: string,
+    changes: Partial<Pick<Task, "title" | "tags" | "priority" | "dueDate" | "remindBeforeMinutes">>,
+  ): Promise<Task> {
     const data = await this.load();
     const task = this.find(data.tasks, idOrPrefix);
     if (changes.title !== undefined) task.title = normalizeTitle(changes.title);
     if (changes.tags !== undefined) task.tags = normalizeTags(changes.tags);
+    if (changes.priority !== undefined) task.priority = changes.priority;
+    if (changes.dueDate !== undefined) task.dueDate = parseDueDate(changes.dueDate, this.clock());
+    if (changes.remindBeforeMinutes !== undefined) {
+      if (task.dueDate === undefined) throw new Error("A reminder requires a due date");
+      task.remindBeforeMinutes = normalizeRemindBefore(changes.remindBeforeMinutes);
+    }
     task.updatedAt = toIso(this.clock());
     await this.save(data);
     return task;
@@ -99,6 +130,19 @@ export class TaskStore {
     return task;
   }
 
+  /** Reminders for open tasks whose reminder time has passed and whose task is not done. */
+  async dueReminders(): Promise<DueReminder[]> {
+    const { tasks } = await this.load();
+    const now = this.clock();
+    const reminders: DueReminder[] = [];
+    for (const task of tasks.map(withDefaults)) {
+      if (task.status === "done" || task.dueDate === undefined || task.remindBeforeMinutes === undefined) continue;
+      const remindAt = reminderTime(task.dueDate, task.remindBeforeMinutes);
+      if (remindAt.getTime() <= now.getTime()) reminders.push({ task, remindAt });
+    }
+    return reminders.sort((a, b) => a.remindAt.getTime() - b.remindAt.getTime());
+  }
+
   private find(tasks: Task[], idOrPrefix: string): Task {
     let id: string;
     try {
@@ -111,7 +155,7 @@ export class TaskStore {
     }
     const task = tasks.find((t) => t.id === id);
     if (!task) throw new TaskNotFoundError(idOrPrefix);
-    return task;
+    return withDefaults(task);
   }
 
   private uniqueId(tasks: Task[]): string {
@@ -143,5 +187,20 @@ export class TaskStore {
     const tmp = `${this.filePath}.${process.pid}.tmp`;
     await writeFile(tmp, JSON.stringify(data, null, 2) + "\n", "utf8");
     await rename(tmp, this.filePath);
+  }
+}
+
+/** Tasks written before priorities existed are treated as "normal". */
+function withDefaults(task: Task): Task {
+  if (task.priority !== undefined) return task;
+  return { ...task, priority: "normal" };
+}
+
+export function isValidStoredDate(value: string): boolean {
+  try {
+    parseDateOnly(value);
+    return true;
+  } catch {
+    return false;
   }
 }

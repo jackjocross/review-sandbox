@@ -2,11 +2,20 @@ export type TaskStatus = "open" | "in_progress" | "done";
 
 export const TASK_STATUSES: readonly TaskStatus[] = ["open", "in_progress", "done"];
 
+export type Priority = "low" | "normal" | "high" | "urgent";
+
+export const PRIORITIES: readonly Priority[] = ["low", "normal", "high", "urgent"];
+
 export interface Task {
   id: string;
   title: string;
   status: TaskStatus;
   tags: string[];
+  priority: Priority;
+  /** Due date as YYYY-MM-DD (local calendar date). */
+  dueDate?: string;
+  /** How many minutes before the due date a reminder should fire. */
+  remindBeforeMinutes?: number;
   createdAt: string;
   updatedAt: string;
   completedAt?: string;
@@ -15,6 +24,9 @@ export interface Task {
 export interface NewTaskInput {
   title: string;
   tags?: string[];
+  priority?: Priority;
+  dueDate?: string;
+  remindBeforeMinutes?: number;
 }
 
 export class ValidationError extends Error {
@@ -56,4 +68,28 @@ export function normalizeTags(tags: string[] = []): string[] {
 
 export function isTaskStatus(value: unknown): value is TaskStatus {
   return typeof value === "string" && (TASK_STATUSES as readonly string[]).includes(value);
+}
+
+export function isPriority(value: unknown): value is Priority {
+  return typeof value === "string" && (PRIORITIES as readonly string[]).includes(value);
+}
+
+export function parsePriority(value: string): Priority {
+  const normalized = value.trim().toLowerCase();
+  const aliases: Record<string, Priority> = { p0: "urgent", p1: "high", p2: "normal", p3: "low" };
+  const priority = aliases[normalized] ?? normalized;
+  if (!isPriority(priority)) {
+    throw new ValidationError(`Unknown priority "${value}". Use one of: ${PRIORITIES.join(", ")}`);
+  }
+  return priority;
+}
+
+export function normalizeRemindBefore(minutes: number): number {
+  if (!Number.isInteger(minutes) || minutes < 0) {
+    throw new ValidationError("Reminder offset must be a non-negative whole number of minutes");
+  }
+  if (minutes > 60 * 24 * 30) {
+    throw new ValidationError("Reminder offset cannot be more than 30 days");
+  }
+  return minutes;
 }

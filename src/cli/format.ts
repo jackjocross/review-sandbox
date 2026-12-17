@@ -1,5 +1,5 @@
 import type { Task } from "../models/task.js";
-import { formatRelative } from "../utils/dates.js";
+import { daysUntil, formatRelative } from "../utils/dates.js";
 
 const MARKERS: Record<Task["status"], string> = {
   open: "[ ]",
@@ -7,9 +7,26 @@ const MARKERS: Record<Task["status"], string> = {
   done: "[x]",
 };
 
+const PRIORITY_LABELS: Partial<Record<Task["priority"], string>> = {
+  urgent: "!!",
+  high: "!",
+  low: ".",
+};
+
+export function formatDue(dueDate: string, now: Date = new Date()): string {
+  const days = daysUntil(dueDate, now);
+  if (days < 0) return `due ${dueDate} (${-days}d overdue)`;
+  if (days === 0) return `due ${dueDate} (today)`;
+  if (days === 1) return `due ${dueDate} (tomorrow)`;
+  return `due ${dueDate} (in ${days}d)`;
+}
+
 export function formatTaskLine(task: Task, now: Date = new Date()): string {
   const tags = task.tags.length > 0 ? `  #${task.tags.join(" #")}` : "";
-  return `${MARKERS[task.status]} ${task.id}  ${task.title}${tags}  (${formatRelative(task.createdAt, now)})`;
+  const priority = PRIORITY_LABELS[task.priority];
+  const priorityText = priority ? ` ${priority}` : "";
+  const due = task.dueDate && task.status !== "done" ? `  ${formatDue(task.dueDate, now)}` : "";
+  return `${MARKERS[task.status]} ${task.id}  ${task.title}${priorityText}${tags}${due}  (${formatRelative(task.createdAt, now)})`;
 }
 
 export function formatTaskList(tasks: Task[], now: Date = new Date()): string {

@@ -26,7 +26,8 @@ export function formatTaskLine(task: Task, now: Date = new Date()): string {
   const priority = PRIORITY_LABELS[task.priority];
   const priorityText = priority ? ` ${priority}` : "";
   const due = task.dueDate && task.status !== "done" ? `  ${formatDue(task.dueDate, now)}` : "";
-  return `${MARKERS[task.status]} ${task.id}  ${task.title}${priorityText}${tags}${due}  (${formatRelative(task.createdAt, now)})`;
+  const repeat = task.recurrence ? `  ↻ ${task.recurrence}` : "";
+  return `${MARKERS[task.status]} ${task.id}  ${task.title}${priorityText}${tags}${due}${repeat}  (${formatRelative(task.createdAt, now)})`;
 }
 
 export function formatTaskList(tasks: Task[], now: Date = new Date()): string {

@@ -6,6 +6,8 @@ export type Priority = "low" | "normal" | "high" | "urgent";
 
 export const PRIORITIES: readonly Priority[] = ["low", "normal", "high", "urgent"];
 
+export type Recurrence = "daily" | "weekly" | "monthly";
+
 export interface Task {
   id: string;
   title: string;
@@ -16,6 +18,10 @@ export interface Task {
   dueDate?: string;
   /** How many minutes before the due date a reminder should fire. */
   remindBeforeMinutes?: number;
+  /** Repeat rule. Requires a due date; completing the task schedules the next occurrence. */
+  recurrence?: Recurrence;
+  /** Id of the recurring task this occurrence was spawned from. */
+  recurrenceParentId?: string;
   createdAt: string;
   updatedAt: string;
   completedAt?: string;
@@ -27,6 +33,7 @@ export interface NewTaskInput {
   priority?: Priority;
   dueDate?: string;
   remindBeforeMinutes?: number;
+  recurrence?: Recurrence;
 }
 
 export class ValidationError extends Error {

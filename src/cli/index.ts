@@ -1,19 +1,23 @@
 #!/usr/bin/env node
 import { resolve } from "node:path";
-import { isTaskStatus } from "../models/task.js";
+import { isPriority, isTaskStatus, parsePriority } from "../models/task.js";
 import { TaskStore } from "../store/taskStore.js";
+import { isSortKey } from "../utils/sort.js";
 import { optionList, optionString, parseArgs } from "./args.js";
 import { formatJson, formatTaskLine, formatTaskList } from "./format.js";
 
 const USAGE = `taskly <command> [options]
 
 Commands:
-  add <title> [--tag a,b]     Add a task
-  list [--all] [--status s] [--tag t] [--json]
+  add <title> [--tag a,b] [--priority p] [--due d] [--remind N]
+                             Add a task. Priority: low|normal|high|urgent (or p3..p0).
+                             Due: YYYY-MM-DD, today, tomorrow or "in Nd". Remind: minutes before 09:00 on the due date.
+  list [--all] [--status s] [--tag t] [--priority p] [--overdue] [--sort created|due|priority] [--json]
+  reminders [--json]         Show reminders that are due
   start <id>                 Mark a task in progress
   done <id>                  Mark a task done
   reopen <id>                Mark a task open again
-  edit <id> [--title t] [--tag a,b]
+  edit <id> [--title t] [--tag a,b] [--priority p] [--due d] [--remind N]
   remove <id>                Delete a task
 
 Options:
@@ -34,7 +38,15 @@ export async function run(argv: string[], out: (s: string) => void = console.log
   switch (command) {
     case "add": {
       const title = positionals.join(" ");
-      const task = await store.add({ title, tags: optionList(options, "tag") });
+      const priority = optionString(options, "priority");
+      const remind = optionString(options, "remind");
+      const task = await store.add({
+        title,
+        tags: optionList(options, "tag"),
+        priority: priority !== undefined ? parsePriority(priority) : undefined,
+        dueDate: optionString(options, "due"),
+        remindBeforeMinutes: remind !== undefined ? Number(remind) : undefined,
+      });
       out(json ? formatJson(task) : `Added ${task.id}: ${task.title}`);
       return 0;
     }
@@ -43,12 +55,34 @@ export async function run(argv: string[], out: (s: string) => void = console.log
       if (status !== undefined && !isTaskStatus(status)) {
         throw new Error(`Unknown status "${status}"`);
       }
+      const priority = optionString(options, "priority");
+      if (priority !== undefined && !isPriority(priority)) {
+        throw new Error(`Unknown priority "${priority}"`);
+      }
+      const sort = optionString(options, "sort");
+      if (sort !== undefined && !isSortKey(sort)) {
+        throw new Error(`Unknown sort "${sort}". Use created, due or priority`);
+      }
       const tasks = await store.list({
         status,
         tag: optionString(options, "tag"),
+        priority,
         includeDone: options.all === true,
+        overdue: options.overdue === true,
+        sort,
       });
       out(json ? formatJson(tasks) : formatTaskList(tasks));
+      return 0;
+    }
+    case "reminders": {
+      const reminders = await store.dueReminders();
+      if (json) {
+        out(formatJson(reminders));
+      } else if (reminders.length === 0) {
+        out("No reminders due.");
+      } else {
+        out(reminders.map((r) => `${r.remindAt.toISOString()}  ${formatTaskLine(r.task)}`).join("\n"));
+      }
       return 0;
     }
     case "start":
@@ -64,7 +98,15 @@ export async function run(argv: string[], out: (s: string) => void = console.log
       const id = requireId(positionals, command);
       const title = optionString(options, "title");
       const tags = options.tag !== undefined ? optionList(options, "tag") : undefined;
-      const task = await store.update(id, { title, tags });
+      const priority = optionString(options, "priority");
+      const remind = optionString(options, "remind");
+      const task = await store.update(id, {
+        title,
+        tags,
+        priority: priority !== undefined ? parsePriority(priority) : undefined,
+        dueDate: optionString(options, "due"),
+        remindBeforeMinutes: remind !== undefined ? Number(remind) : undefined,
+      });
       out(json ? formatJson(task) : formatTaskLine(task));
       return 0;
     }

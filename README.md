@@ -25,8 +25,8 @@ Tasks are stored in `.taskly.json` in the current directory (override with `--fi
 
 ### Layout
 
-- `src/models`: task types and validation
-- `src/store`: JSON file persistence
+- `src/models`: task types (`task.ts`) and input validation (`validation.ts`)
+- `src/store`: task store (`taskStore.ts`) and JSON file IO (`jsonFile.ts`)
 - `src/cli`: argument parsing and command handlers
 - `src/utils`: small shared helpers
 - `test`: vitest suites
